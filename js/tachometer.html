@@ -300,6 +300,11 @@
              phase: 'forward' // 'forward' or 'reverse'
          };
          
+         // Easing function for smooth acceleration/deceleration
+         function easeInOutCubic(t) {
+             return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+         }
+         
          let demoAnimationId = null;
          let demoStartTime = Date.now();
 
@@ -311,13 +316,17 @@
              
              let rpmTarget;
              if (position < cycleTime) {
-                 // Forward sweep (0 to 8)
+                 // Forward sweep (0 to 8) with pause at the end
                  const progress = Math.min(position / DEMO_CONFIG.sweepDuration, 1);
-                 rpmTarget = progress * CONFIG.maxRpm;
+                 // Apply easing for smooth acceleration/deceleration
+                 const easedProgress = easeInOutCubic(progress);
+                 rpmTarget = easedProgress * CONFIG.maxRpm;
              } else {
-                 // Reverse sweep (8 to 0)
+                 // Reverse sweep (8 to 0) with pause at the end
                  const progress = Math.min((position - cycleTime) / DEMO_CONFIG.sweepDuration, 1);
-                 rpmTarget = CONFIG.maxRpm - (progress * CONFIG.maxRpm);
+                 // Apply easing for smooth acceleration/deceleration
+                 const easedProgress = easeInOutCubic(progress);
+                 rpmTarget = CONFIG.maxRpm - (easedProgress * CONFIG.maxRpm);
              }
              
              targetRpm = rpmTarget;
