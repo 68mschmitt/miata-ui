@@ -290,40 +290,100 @@
 
          const OBD_QUERY_INTERVAL = 150; // milliseconds
          const OBD_REQUEST_CODE = 1;
+         
+         // Demo mode configuration
+         const DEMO_CONFIG = {
+             enabled: new URLSearchParams(window.location.search).has('demo'),
+             sweepDuration: 2000, // milliseconds for full sweep (0 to 8)
+             pauseDuration: 500, // pause at each end before reversing
+             startTime: null,
+             phase: 'forward' // 'forward' or 'reverse'
+         };
+         
+         let demoAnimationId = null;
+         let demoStartTime = Date.now();
 
+         function animateDemo() {
+             const elapsed = Date.now() - demoStartTime;
+             const cycleTime = DEMO_CONFIG.sweepDuration + DEMO_CONFIG.pauseDuration;
+             const fullCycleTime = cycleTime * 2; // forward + reverse
+             const position = elapsed % fullCycleTime;
+             
+             let rpmTarget;
+             if (position < cycleTime) {
+                 // Forward sweep (0 to 8)
+                 const progress = Math.min(position / DEMO_CONFIG.sweepDuration, 1);
+                 rpmTarget = progress * CONFIG.maxRpm;
+             } else {
+                 // Reverse sweep (8 to 0)
+                 const progress = Math.min((position - cycleTime) / DEMO_CONFIG.sweepDuration, 1);
+                 rpmTarget = CONFIG.maxRpm - (progress * CONFIG.maxRpm);
+             }
+             
+             targetRpm = rpmTarget;
+             rpm += (targetRpm - rpm) * CONFIG.animationDamping;
+             drawNeedle(rpm, needleCtx);
+             
+             demoAnimationId = requestAnimationFrame(animateDemo);
+         }
+         
+         function startDemoMode() {
+             demoStartTime = Date.now();
+             animateDemo();
+         }
+         
          function sendQueryObdRpmRequest() {
              const msg = hudiy.api.QueryObdDeviceRequest.create({ commands: ["010C"], requestCode: OBD_REQUEST_CODE });
              const payload = hudiy.api.QueryObdDeviceRequest.encode(msg).finish();
              hudiy.api.client.sendMessage(hudiy.api.MessageType.MESSAGE_QUERY_OBD_DEVICE_REQUEST, 0, payload);
          }
 
-        hudiy.api.client.onOpen = () => {
-            const hello = hudiy.api.HelloRequest.create({ name: "Tachometer", apiVersion: { major: 1, minor: 0 } });
-            const payload = hudiy.api.HelloRequest.encode(hello).finish();
-            hudiy.api.client.sendMessage(hudiy.api.MessageType.MESSAGE_HELLO_REQUEST, 0, payload);
-        };
+         hudiy.api.client.onOpen = () => {
+             const hello = hudiy.api.HelloRequest.create({ name: "Tachometer", apiVersion: { major: 1, minor: 0 } });
+             const payload = hudiy.api.HelloRequest.encode(hello).finish();
+             hudiy.api.client.sendMessage(hudiy.api.MessageType.MESSAGE_HELLO_REQUEST, 0, payload);
+         };
 
-         hudiy.api.client.onMessage = ({ id, payload }) => {
-             if (id === hudiy.api.MessageType.MESSAGE_HELLO_RESPONSE) {
-                 const msg = hudiy.api.HelloResponse.decode(payload);
-                 if (msg.result === hudiy.api.HelloResponseResult.HELLO_RESPONSE_RESULT_OK) {
-                     sendQueryObdRpmRequest();
-                 }
-             } else if (id === hudiy.api.MessageType.MESSAGE_QUERY_OBD_DEVICE_RESPONSE) {
-                 const msg = hudiy.api.QueryObdDeviceResponse.decode(payload);
-                 if (msg.requestCode === OBD_REQUEST_CODE && msg.result) {
-                     const bytes = msg.data[0]?.match(/.{1,2}/g)?.map(h => parseInt(h, 16));
-                     const raw = bytes ? ((bytes[2] * 256 + bytes[3]) / 4) : 0;
-                     targetRpm = raw / 1000;
-                     startAnimation();
-                     setTimeout(sendQueryObdRpmRequest, OBD_QUERY_INTERVAL);
-                 }
-             } else if (id === hudiy.api.MessageType.MESSAGE_PING) {
-                 hudiy.api.client.sendMessage(hudiy.api.MessageType.MESSAGE_PONG, 0, new Uint8Array(0));
+         hudiy.api.client.onError = (error) => {
+             console.error("WebSocket error:", error);
+             if (DEMO_CONFIG.enabled) {
+                 startDemoMode();
              }
          };
 
-        hudiy.api.client.connect();
+         hudiy.api.client.onClose = () => {
+             console.warn("WebSocket connection closed");
+             if (DEMO_CONFIG.enabled) {
+                 startDemoMode();
+             }
+         };
+
+          hudiy.api.client.onMessage = ({ id, payload }) => {
+              if (id === hudiy.api.MessageType.MESSAGE_HELLO_RESPONSE) {
+                  const msg = hudiy.api.HelloResponse.decode(payload);
+                  if (msg.result === hudiy.api.HelloResponseResult.HELLO_RESPONSE_RESULT_OK) {
+                      sendQueryObdRpmRequest();
+                  }
+              } else if (id === hudiy.api.MessageType.MESSAGE_QUERY_OBD_DEVICE_RESPONSE) {
+                  const msg = hudiy.api.QueryObdDeviceResponse.decode(payload);
+                  if (msg.requestCode === OBD_REQUEST_CODE && msg.result) {
+                      const bytes = msg.data[0]?.match(/.{1,2}/g)?.map(h => parseInt(h, 16));
+                      const raw = bytes ? ((bytes[2] * 256 + bytes[3]) / 4) : 0;
+                      targetRpm = raw / 1000;
+                      startAnimation();
+                      setTimeout(sendQueryObdRpmRequest, OBD_QUERY_INTERVAL);
+                  }
+              } else if (id === hudiy.api.MessageType.MESSAGE_PING) {
+                  hudiy.api.client.sendMessage(hudiy.api.MessageType.MESSAGE_PONG, 0, new Uint8Array(0));
+              }
+          };
+
+         if (DEMO_CONFIG.enabled) {
+             console.log("Demo mode enabled");
+             startDemoMode();
+         } else {
+             hudiy.api.client.connect();
+         }
 
         await waitForFont("Roboto");
         window.addEventListener("resize", resizeAndRenderStatic);
